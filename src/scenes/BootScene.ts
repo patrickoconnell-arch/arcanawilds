@@ -23,6 +23,7 @@ import {
   CSS_LIGHT_GRAY,
 } from '../config/constants';
 import { generateAllSprites } from '../utils/spriteGenerator';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 export class BootScene extends Phaser.Scene {
@@ -68,6 +69,9 @@ export class BootScene extends Phaser.Scene {
      * the generator skips keys that already exist. */
     generateAllSprites(this);
 
+    /* Initialize ascension system from meta-progression save */
+    ascensionManager.initialize();
+
     /* Display centered "Loading..." text */
     const loadingText = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT / 2, 'Loading...', {
@@ -79,7 +83,7 @@ export class BootScene extends Phaser.Scene {
 
     /* Show a version string at the bottom */
     this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT - 20, 'v0.8.0', {
+      .text(GAME_WIDTH / 2, GAME_HEIGHT - 20, 'v0.9.0', {
         fontSize: '10px',
         color: CSS_LIGHT_GRAY,
         fontFamily: 'monospace',

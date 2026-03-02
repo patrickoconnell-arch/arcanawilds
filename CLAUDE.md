@@ -226,7 +226,7 @@ arcana-wilds/
 
 ## Current Status (as of March 2026)
 
-**All 8 development phases are COMPLETE.** The game is fully playable from title screen through all 3 acts to the final boss.
+**All 8 development phases are COMPLETE.** The game is fully playable from title screen through all 3 acts to the final boss. **Post-roadmap improvement phases 1-3 are also complete** (Audio, Game Over analytics, Ascension system).
 
 ### What's Built
 
@@ -248,6 +248,9 @@ arcana-wilds/
 | Save/load system | Done | `saveLoad.ts` — mid-run save/load + meta progression |
 | Programmatic sprites | Done | `spriteGenerator.ts` — 27 sprites replace colored rectangles |
 | Keyboard shortcuts | Done | 1-5 play cards, Space end turn, Tab cycle targets |
+| Audio system (Phase 1) | Done | `AudioManager.ts`, `sfxData.ts`, `musicData.ts` — Procedural SFX via jsfxr, per-act music loops |
+| Enriched Game Over (Phase 2) | Done | `RunSummaryPanel.ts`, `DeckAnalytics.ts` — Cause-of-death, deck composition bar, tips |
+| Ascension system (Phase 3) | Done | `AscensionManager.ts`, `ascensionConfig.ts` — 10 difficulty levels, persisted progression |
 | Tests | Done | 28 tests (DeckManager, CombatManager, MapGenerator) |
 
 ### Sprite System
@@ -265,31 +268,34 @@ All sprites are generated programmatically in `src/utils/spriteGenerator.ts` usi
 
 ### What's NOT Built Yet (Post-Roadmap)
 
-These are potential next steps, none are started:
+These are potential next steps:
 
 1. **Real pixel art** — Replace programmatic sprites with hand-drawn art (Aseprite/Piskel)
-2. **Audio/SFX** — No audio implemented yet; Phaser audio system is ready
-3. **Save/Load UI** — The save system exists (`saveLoad.ts`) but has no UI buttons; add "Continue Run" to TitleScene using `hasRunSave()`
-4. **Meta-progression shop** — Spend Flux Crystals on permanent unlocks (the currency is tracked but there's no shop to spend it)
-5. **Card upgrade UI** — Rest sites should allow upgrading cards (system exists, UI doesn't)
-6. **Difficulty scaling** — `balanceConfig.ts` defines ACT_HP_MULTIPLIER and ACT_DAMAGE_MULTIPLIER but they aren't applied to enemies yet
+2. **Real music** — Replace procedural loops with composed tracks. Load audio in `BootScene.preload()` using existing music keys (`music_title`, `music_combat`, `music_boss`, `music_event`)
+3. **Branching companion evolution (Phase 4)** — Each companion gets aggression/control branches at stages 2-3, creating 4 final forms per companion (16 total)
+4. **Cross-element synergy cards (Phase 5)** — ~16 new cards that reward mixing elements (Fire+Poison, Ice+Burn, etc.) + Poison payoff cards
+5. **Save/Load UI** — The save system exists (`saveLoad.ts`) but has no UI buttons; add "Continue Run" to TitleScene using `hasRunSave()`
+6. **Meta-progression shop** — Spend Flux Crystals on permanent unlocks (the currency is tracked but there's no shop to spend it)
 7. **Scene transitions** — No fade/slide transitions between scenes
 8. **Particle effects** — `ParticleEffects.ts` exists but is minimal
 9. **More content** — More cards, enemies, events, relics per act
 10. **3-phase final boss** — Convergence Heart should have 3 phases per design doc
+11. **CombatManager refactor** — `CombatManager.ts` exceeds 300-line convention (~850 lines). Should be split into `CardResolver.ts`, `CompanionPassives.ts`, `StatusTickManager.ts`
 
 ### Key Architecture Notes
 
-- **RunState singleton** (`src/systems/RunState.ts`) — Holds ALL persistent state for a run. Scenes read/write from this, never pass data through `scene.start()` payloads.
+- **RunState singleton** (`src/systems/RunState.ts`) — Holds ALL persistent state for a run. Scenes read/write from this, never pass data through `scene.start()` payloads. Includes analytics tracking fields (damage taken, healing done, card play counts) and ascension level.
 - **EventBus** (`src/systems/EventBus.ts`) — Typed pub/sub for cross-system communication. CombatScene subscribes to events like `COMBAT_EVENTS.VICTORY`.
+- **AudioManager singleton** (`src/systems/AudioManager.ts`) — Subscribes to EventBus combat events, plays procedural SFX. Music loops per scene. Mute state persisted in localStorage.
+- **AscensionManager singleton** (`src/systems/AscensionManager.ts`) — Queries difficulty modifiers per ascension level. Composes with act multipliers from `balanceConfig.ts`. Initialized in BootScene, selected in TitleScene, applied across CombatScene, CombatManager, RewardScene, ShopScene, RestScene, EventScene. Victory records unlock next level via meta-progression.
 - **Phaser reuses scene instances** — `create()` re-runs but class field initializers do NOT. Always reset arrays/state at the top of `create()`.
 - **Enemy lookup across acts** — `getEnemyById()` || `getAct2EnemyById()` || `getAct3EnemyById()` chains to find enemies from any act.
-- **Balance tuning** — All game balance values are in `src/config/balanceConfig.ts`. Reward amounts, HP multipliers, Flux Crystal rates, etc.
+- **Balance tuning** — All game balance values are in `src/config/balanceConfig.ts`. Ascension-specific modifiers are in `src/config/ascensionConfig.ts`. Reward amounts, HP multipliers, Flux Crystal rates, etc.
 
 ### Known Issues / Bugs
 
-- The `CombatScene.ts` file exceeds the 300-line convention (~940 lines). It should be refactored into smaller modules (separate rendering, event handling, UI update methods into their own files).
-- Vite warns about chunk size (1,344 KB). Consider code-splitting with `manualChunks` if bundle size matters.
+- The `CombatScene.ts` and `CombatManager.ts` files exceed the 300-line convention (~940 and ~850 lines respectively). They should be refactored into smaller modules.
+- Vite warns about chunk size (~1,365 KB). Consider code-splitting with `manualChunks` if bundle size matters.
 
 ---
 

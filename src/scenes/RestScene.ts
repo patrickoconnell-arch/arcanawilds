@@ -24,6 +24,8 @@ import {
 } from '../config/constants';
 import { Card } from '../entities/Card';
 import { runState } from '../systems/RunState';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 export class RestScene extends Phaser.Scene {
@@ -62,8 +64,9 @@ export class RestScene extends Phaser.Scene {
       fontFamily: 'monospace',
     }).setOrigin(0.5);
 
-    /* Calculate heal amount */
-    const healAmount = Math.floor(runState.playerMaxHp * REST_HEAL_PERCENT);
+    /* Calculate heal amount (ascension may reduce healing) */
+    const rawHeal = Math.floor(runState.playerMaxHp * REST_HEAL_PERCENT);
+    const healAmount = ascensionManager.applyHealingMultiplier(rawHeal);
 
     /* ── Option 1: Rest (Heal) ──────────────────────────────── */
     this.createOptionButton(
@@ -131,7 +134,9 @@ export class RestScene extends Phaser.Scene {
   private doRest(healAmount: number): void {
     const actualHeal = Math.min(healAmount, runState.playerMaxHp - runState.playerHp);
     runState.playerHp = Math.min(runState.playerHp + actualHeal, runState.playerMaxHp);
+    runState.totalHealingDone += actualHeal;
 
+    audioManager.playSfx('sfx_heal');
     logger.info('RestScene', `Healed ${actualHeal} HP (${runState.playerHp}/${runState.playerMaxHp})`);
 
     /* Show healing text with brief delay */

@@ -1,11 +1,15 @@
 /**
- * GameOverScene.ts — Run summary screen for Arcana Wilds
+ * GameOverScene.ts — Enriched run summary screen for Arcana Wilds
  *
  * Displayed when a run ends (either victory or defeat).
  * Shows:
- * - Win/lose status
- * - Run statistics (floor reached, combats won, cards played)
- * - Seed for replay
+ * - Win/lose status with flavor text
+ * - Cause of death (defeat only)
+ * - Detailed run statistics (damage dealt, taken, healing, etc.)
+ * - Deck composition bar (element distribution + mana curve)
+ * - Most played card
+ * - Contextual tips (defeat only)
+ * - Flux Crystal earnings
  * - "Play Again" button to start a new run
  */
 import Phaser from 'phaser';
@@ -22,6 +26,9 @@ import {
 import { FLUX_VICTORY_BONUS, FLUX_PER_GOLD_RATIO } from '../config/balanceConfig';
 import { recordRunCompletion } from '../utils/saveLoad';
 import { runState } from '../systems/RunState';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
+import { renderRunSummary } from '../ui/RunSummaryPanel';
 import { logger } from '../utils/logger';
 
 export class GameOverScene extends Phaser.Scene {
@@ -33,14 +40,17 @@ export class GameOverScene extends Phaser.Scene {
     logger.info('GameOverScene', 'Game over scene created');
     this.cameras.main.setBackgroundColor(COLOR_BG_DARK);
 
+    /* Stop combat music and play result SFX */
+    audioManager.stopMusic();
+
     /* Determine if this was a win or loss */
     const isVictory = runState.playerHp > 0 && runState.combatsWon > 0;
 
-    /* ── Calculate Final Flux Crystals ─────────────────────── */
-    /* Add gold-based bonus */
-    runState.fluxCrystalsEarned += Math.floor(runState.playerGold / FLUX_PER_GOLD_RATIO);
+    /* Play victory or defeat sound */
+    audioManager.playSfx(isVictory ? 'sfx_victory' : 'sfx_defeat');
 
-    /* Add victory bonus */
+    /* ── Calculate Final Flux Crystals ─────────────────────── */
+    runState.fluxCrystalsEarned += Math.floor(runState.playerGold / FLUX_PER_GOLD_RATIO);
     if (isVictory) {
       runState.fluxCrystalsEarned += FLUX_VICTORY_BONUS;
     }
@@ -49,11 +59,17 @@ export class GameOverScene extends Phaser.Scene {
     recordRunCompletion(isVictory, runState.fluxCrystalsEarned);
     logger.info('GameOverScene', `Flux Crystals earned: ${runState.fluxCrystalsEarned}`);
 
-    /* Title */
+    /* Record ascension victory — unlocks next ascension level */
+    let ascensionUnlocked = false;
+    if (isVictory) {
+      ascensionUnlocked = ascensionManager.recordVictory();
+    }
+
+    /* ── Header ────────────────────────────────────────────── */
     const title = isVictory ? 'VICTORY!' : 'DEFEAT';
     const titleColor = isVictory ? CSS_GOLD : '#ef5350';
-    this.add.text(GAME_WIDTH / 2, 60, title, {
-      fontSize: '32px',
+    this.add.text(GAME_WIDTH / 2, 30, title, {
+      fontSize: '28px',
       color: titleColor,
       fontFamily: 'monospace',
       fontStyle: 'bold',
@@ -70,8 +86,8 @@ export class GameOverScene extends Phaser.Scene {
     } else {
       flavor = 'The wilds have claimed another soul...';
     }
-    this.add.text(GAME_WIDTH / 2, 100, flavor, {
-      fontSize: '11px',
+    this.add.text(GAME_WIDTH / 2, 60, flavor, {
+      fontSize: '10px',
       color: CSS_LIGHT_GRAY,
       fontFamily: 'monospace',
       fontStyle: 'italic',
@@ -80,56 +96,58 @@ export class GameOverScene extends Phaser.Scene {
     /* Decorative line */
     const lineGraphics = this.add.graphics();
     lineGraphics.lineStyle(1, 0xe94560, 0.5);
-    lineGraphics.lineBetween(GAME_WIDTH * 0.25, 125, GAME_WIDTH * 0.75, 125);
+    lineGraphics.lineBetween(GAME_WIDTH * 0.2, 78, GAME_WIDTH * 0.8, 78);
 
-    /* ── Run Statistics ──────────────────────────────────────── */
-    const stats = [
-      { label: 'Act Reached', value: `${runState.currentAct}` },
-      { label: 'Floor Reached', value: `${runState.floor}` },
-      { label: 'Combats Won', value: `${runState.combatsWon}` },
-      { label: 'Cards Played', value: `${runState.totalCardsPlayed}` },
-      { label: 'Damage Dealt', value: `${runState.totalDamageDealt}` },
-      { label: 'Final HP', value: `${Math.max(0, runState.playerHp)}/${runState.playerMaxHp}` },
-      { label: 'Gold Earned', value: `${runState.playerGold}` },
-      { label: 'Deck Size', value: `${runState.deck.length}` },
-      { label: 'Flux Crystals', value: `+${runState.fluxCrystalsEarned}` },
-    ];
-
-    const startY = 145;
-    const lineH = 24;
-
-    for (let i = 0; i < stats.length; i++) {
-      const y = startY + i * lineH;
-      /* Highlight Flux Crystals line */
-      const isFlux = stats[i].label === 'Flux Crystals';
-
-      /* Label (left-aligned) */
-      this.add.text(GAME_WIDTH / 2 - 120, y, stats[i].label, {
-        fontSize: '12px',
-        color: isFlux ? '#ce93d8' : CSS_LIGHT_GRAY,
-        fontFamily: 'monospace',
-      });
-
-      /* Value (right-aligned) */
-      this.add.text(GAME_WIDTH / 2 + 120, y, stats[i].value, {
-        fontSize: '12px',
-        color: isFlux ? '#ce93d8' : CSS_WHITE,
+    /* ── Ascension Display ────────────────────────────────── */
+    let summaryStartY = 88;
+    if (runState.ascensionLevel > 0) {
+      this.add.text(GAME_WIDTH / 2, 84, `Ascension ${runState.ascensionLevel}`, {
+        fontSize: '11px',
+        color: '#ce93d8',
         fontFamily: 'monospace',
         fontStyle: 'bold',
-      }).setOrigin(1, 0);
+      }).setOrigin(0.5);
+      summaryStartY = 100;
     }
 
-    /* Seed display */
-    this.add.text(GAME_WIDTH / 2, startY + stats.length * lineH + 12, `Seed: ${runState.seed}`, {
-      fontSize: '10px',
-      color: CSS_LIGHT_GRAY,
-      fontFamily: 'monospace',
-    }).setOrigin(0.5);
+    /* Show "Ascension X Unlocked!" banner on victory */
+    if (ascensionUnlocked) {
+      this.add.text(GAME_WIDTH / 2, summaryStartY, `Ascension ${ascensionManager.getHighestBeaten() + 1} Unlocked!`, {
+        fontSize: '12px',
+        color: CSS_GOLD,
+        fontFamily: 'monospace',
+        fontStyle: 'bold',
+      }).setOrigin(0.5);
+      summaryStartY += 18;
+    }
+
+    /* ── Run Summary Panel ─────────────────────────────────── */
+    renderRunSummary(this, {
+      isVictory,
+      killerEnemyName: runState.killerEnemyName,
+      deathTurn: runState.deathTurn,
+      floor: runState.floor,
+      currentAct: runState.currentAct,
+      combatsWon: runState.combatsWon,
+      totalCardsPlayed: runState.totalCardsPlayed,
+      totalDamageDealt: runState.totalDamageDealt,
+      totalDamageTaken: runState.totalDamageTaken,
+      totalHealingDone: runState.totalHealingDone,
+      highestSingleHit: runState.highestSingleHit,
+      playerHp: runState.playerHp,
+      playerMaxHp: runState.playerMaxHp,
+      playerGold: runState.playerGold,
+      relicCount: runState.relics.length,
+      fluxCrystalsEarned: runState.fluxCrystalsEarned,
+      seed: runState.seed,
+      deck: runState.deck,
+      cardPlayCounts: runState.cardPlayCounts,
+    }, summaryStartY);
 
     /* ── Play Again Button ──────────────────────────────────── */
-    const btnY = GAME_HEIGHT - 60;
+    const btnY = GAME_HEIGHT - 40;
 
-    const playAgainBg = this.add.rectangle(GAME_WIDTH / 2, btnY, 200, 40, 0x16213e)
+    const playAgainBg = this.add.rectangle(GAME_WIDTH / 2, btnY, 200, 36, 0x16213e)
       .setStrokeStyle(2, 0xe94560);
 
     const playAgainText = this.add.text(GAME_WIDTH / 2, btnY, 'PLAY AGAIN', {
@@ -152,6 +170,7 @@ export class GameOverScene extends Phaser.Scene {
     });
 
     playAgainBg.on('pointerdown', () => {
+      audioManager.playSfx('sfx_button_click');
       logger.info('GameOverScene', 'Starting new run');
       this.scene.start(SCENE_TITLE);
     });

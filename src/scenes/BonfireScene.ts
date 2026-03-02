@@ -23,6 +23,7 @@ import {
 } from '../config/constants';
 import { runState } from '../systems/RunState';
 import { bondSystem } from '../systems/CompanionBondSystem';
+import { audioManager } from '../systems/AudioManager';
 import { logger } from '../utils/logger';
 
 export class BonfireScene extends Phaser.Scene {
@@ -35,6 +36,7 @@ export class BonfireScene extends Phaser.Scene {
 
   create(): void {
     logger.info('BonfireScene', 'Bonfire scene created');
+    audioManager.playMusic('music_event');
     this.cameras.main.setBackgroundColor(COLOR_BG_DARK);
     this.choiceMade = false;
 
@@ -191,6 +193,7 @@ export class BonfireScene extends Phaser.Scene {
     }
 
     const newName = bondSystem.getCurrentName();
+    audioManager.playSfx('sfx_evolve');
     logger.info('BonfireScene', `Companion evolved to ${newName}!`);
 
     const cardMsg = bonusCardDef ? `\nNew card: ${bonusCardDef.name}` : '';

@@ -20,6 +20,8 @@ import {
   CSS_LIGHT_GRAY,
 } from '../config/constants';
 import { runState } from '../systems/RunState';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 export class TitleScene extends Phaser.Scene {
@@ -96,9 +98,113 @@ export class TitleScene extends Phaser.Scene {
       repeat: -1,
     });
 
+    /* ── Ascension Level Selector ────────────────────────── */
+    const ascY = GAME_HEIGHT * 0.5;
+    const maxSelectable = ascensionManager.getMaxSelectableLevel();
+
+    /* Only show selector if the player has unlocked ascension (beaten at least once) */
+    if (maxSelectable > 0) {
+      this.add.text(GAME_WIDTH / 2, ascY - 16, 'ASCENSION', {
+        fontSize: '10px',
+        color: CSS_LIGHT_GRAY,
+        fontFamily: 'monospace',
+      }).setOrigin(0.5);
+
+      const ascLevelText = this.add.text(
+        GAME_WIDTH / 2, ascY + 4,
+        `< ${ascensionManager.getLevel()} >`,
+        {
+          fontSize: '16px',
+          color: CSS_GOLD,
+          fontFamily: 'monospace',
+          fontStyle: 'bold',
+        },
+      ).setOrigin(0.5);
+
+      const ascDescText = this.add.text(
+        GAME_WIDTH / 2, ascY + 24,
+        ascensionManager.getModifiers().description,
+        {
+          fontSize: '9px',
+          color: CSS_LIGHT_GRAY,
+          fontFamily: 'monospace',
+          wordWrap: { width: GAME_WIDTH - 200 },
+          align: 'center',
+        },
+      ).setOrigin(0.5);
+
+      /* Left arrow — decrease ascension level */
+      const leftArrow = this.add.text(
+        GAME_WIDTH / 2 - 50, ascY + 4, '<',
+        { fontSize: '16px', color: CSS_LIGHT_GRAY, fontFamily: 'monospace', fontStyle: 'bold' },
+      ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+      /* Right arrow — increase ascension level */
+      const rightArrow = this.add.text(
+        GAME_WIDTH / 2 + 50, ascY + 4, '>',
+        { fontSize: '16px', color: CSS_LIGHT_GRAY, fontFamily: 'monospace', fontStyle: 'bold' },
+      ).setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+      const updateAscDisplay = () => {
+        const lvl = ascensionManager.getLevel();
+        ascLevelText.setText(`< ${lvl} >`);
+        ascDescText.setText(ascensionManager.getModifiers().description);
+        leftArrow.setColor(lvl > 0 ? CSS_GOLD : CSS_LIGHT_GRAY);
+        rightArrow.setColor(lvl < maxSelectable ? CSS_GOLD : CSS_LIGHT_GRAY);
+      };
+
+      leftArrow.on('pointerdown', () => {
+        const current = ascensionManager.getLevel();
+        if (current > 0) {
+          ascensionManager.setLevel(current - 1);
+          audioManager.playSfx('sfx_button_click');
+          updateAscDisplay();
+        }
+      });
+
+      rightArrow.on('pointerdown', () => {
+        const current = ascensionManager.getLevel();
+        if (current < maxSelectable) {
+          ascensionManager.setLevel(current + 1);
+          audioManager.playSfx('sfx_button_click');
+          updateAscDisplay();
+        }
+      });
+
+      updateAscDisplay();
+    }
+
+    /* ── Start title music ─────────────────────────────── */
+    audioManager.playMusic('music_title');
+
+    /* ── Mute toggle button (bottom-right) ────────────── */
+    const muteLabel = audioManager.isMuted() ? '[MUTED]' : '[SOUND ON]';
+    const muteText = this.add
+      .text(GAME_WIDTH - 20, GAME_HEIGHT - 20, muteLabel, {
+        fontSize: '10px',
+        color: CSS_LIGHT_GRAY,
+        fontFamily: 'monospace',
+      })
+      .setOrigin(1, 1)
+      .setInteractive({ useHandCursor: true });
+
+    muteText.on('pointerdown', () => {
+      const muted = audioManager.toggleMute();
+      muteText.setText(muted ? '[MUTED]' : '[SOUND ON]');
+      audioManager.playSfx('sfx_button_click');
+    });
+
+    muteText.on('pointerover', () => {
+      muteText.setColor(CSS_GOLD);
+    });
+
+    muteText.on('pointerout', () => {
+      muteText.setColor(CSS_LIGHT_GRAY);
+    });
+
     /* ── Version info at bottom ──────────────────────── */
     this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT - 20, 'v0.7.0 — Phase 7', {
+      .text(GAME_WIDTH / 2, GAME_HEIGHT - 20, 'v0.11.0 — Ascension Update', {
         fontSize: '10px',
         color: CSS_LIGHT_GRAY,
         fontFamily: 'monospace',

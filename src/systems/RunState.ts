@@ -36,6 +36,7 @@ import {
   PLAYER_START_GOLD,
   COMPANION_BASE_HP,
 } from '../config/constants';
+import { ascensionManager } from './AscensionManager';
 import { logger } from '../utils/logger';
 
 /**
@@ -147,6 +148,32 @@ class RunStateManager {
   /** Flux Crystals earned this run (for display on GameOver) */
   public fluxCrystalsEarned: number = 0;
 
+  // ─── Post-Run Analytics (Phase 2) ────────────────────────
+  /** Name of the enemy that dealt the killing blow (defeat only) */
+  public killerEnemyName: string = '';
+
+  /** Total damage taken by the player this run */
+  public totalDamageTaken: number = 0;
+
+  /** Total healing done this run */
+  public totalHealingDone: number = 0;
+
+  /** Cards played per element (for deck composition analytics) */
+  public elementCardsPlayed: Record<string, number> = {};
+
+  /** How many times each card was played (keyed by card ID) */
+  public cardPlayCounts: Map<string, { name: string; count: number }> = new Map();
+
+  /** Highest single damage hit this run */
+  public highestSingleHit: number = 0;
+
+  /** Turn number when the player died (defeat only) */
+  public deathTurn: number = 0;
+
+  // ─── Ascension (Phase 3) ────────────────────────────────
+  /** Ascension level for this run (0 = base difficulty) */
+  public ascensionLevel: number = 0;
+
   /**
    * Start a new run. Resets all state to defaults.
    * Does NOT build the deck — that happens when a companion is selected.
@@ -199,6 +226,23 @@ class RunStateManager {
     this.isRunActive = true;
     this.fluxCrystalsEarned = 0;
 
+    /* Reset analytics */
+    this.killerEnemyName = '';
+    this.totalDamageTaken = 0;
+    this.totalHealingDone = 0;
+    this.elementCardsPlayed = {};
+    this.cardPlayCounts = new Map();
+    this.highestSingleHit = 0;
+    this.deathTurn = 0;
+
+    /* Apply ascension modifiers to the starting state */
+    this.ascensionLevel = ascensionManager.getLevel();
+    const hpReduction = ascensionManager.getStartingHpReduction();
+    if (hpReduction > 0) {
+      this.playerMaxHp -= hpReduction;
+      this.playerHp = this.playerMaxHp;
+    }
+
     logger.info('RunState', `Seed: ${this.seed}`);
     logger.info('RunState', `Starting deck: ${this.deck.length} cards`);
   }
@@ -221,6 +265,15 @@ class RunStateManager {
 
     /* Rebuild deck from the companion's starting card IDs */
     this.deck = this.buildDeckFromIds(companion.startingDeck);
+
+    /* Ascension: add a Curse card to the starting deck if required */
+    if (ascensionManager.shouldStartWithCurse()) {
+      const curseDef = CURSE_CARDS[0];
+      if (curseDef) {
+        this.deck.push(new Card(curseDef));
+        logger.info('RunState', `Ascension: added curse card "${curseDef.name}" to starting deck`);
+      }
+    }
 
     logger.info('RunState', `Companion set: ${companion.name} (${companion.element})`);
     logger.info('RunState', `Passive: ${companion.passiveName}`);

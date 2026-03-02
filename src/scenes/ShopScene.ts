@@ -32,6 +32,8 @@ import {
 import { ICardDefinition, CardType, CardRarity } from '../types';
 import { FIRE_CARDS } from '../data/cards/fireCards';
 import { runState } from '../systems/RunState';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 /** Card prices by rarity */
@@ -54,6 +56,7 @@ export class ShopScene extends Phaser.Scene {
 
   create(): void {
     logger.info('ShopScene', 'Shop scene created');
+    audioManager.playMusic('music_event');
     this.cameras.main.setBackgroundColor(COLOR_BG_DARK);
 
     /* Title */
@@ -132,7 +135,9 @@ export class ShopScene extends Phaser.Scene {
     for (let i = 0; i < cards.length; i++) {
       const cardDef = cards[i];
       const x = startX + i * (cardW + gap);
-      const price = CARD_PRICES[cardDef.rarity] ?? 50;
+      /* Apply ascension shop price multiplier */
+      const basePrice = CARD_PRICES[cardDef.rarity] ?? 50;
+      const price = Math.round(basePrice * ascensionManager.getShopPriceMultiplier());
 
       this.createShopCard(cardDef, x, y, price, cardW, cardH);
     }
@@ -226,7 +231,10 @@ export class ShopScene extends Phaser.Scene {
   private createRemoveCardSection(): void {
     const y = 350;
 
-    this.add.text(GAME_WIDTH / 2, y, `Remove a card (${SHOP_REMOVE_COST}g)`, {
+    /* Apply ascension shop price multiplier to removal cost */
+    const removeCost = Math.round(SHOP_REMOVE_COST * ascensionManager.getShopPriceMultiplier());
+
+    this.add.text(GAME_WIDTH / 2, y, `Remove a card (${removeCost}g)`, {
       fontSize: '13px',
       color: CSS_WHITE,
       fontFamily: 'monospace',
@@ -249,7 +257,7 @@ export class ShopScene extends Phaser.Scene {
       const cx = startX + col * (chipW + chipGap);
       const cy = y + 30 + row * (chipH + chipGap);
 
-      const canAfford = runState.playerGold >= SHOP_REMOVE_COST;
+      const canAfford = runState.playerGold >= removeCost;
 
       const chip = this.add.rectangle(cx, cy, chipW, chipH, 0x16213e)
         .setStrokeStyle(1, 0x424242);
@@ -266,11 +274,11 @@ export class ShopScene extends Phaser.Scene {
         chip.on('pointerover', () => chip.setStrokeStyle(2, 0xef5350));
         chip.on('pointerout', () => chip.setStrokeStyle(1, 0x424242));
         chip.on('pointerdown', () => {
-          if (runState.playerGold >= SHOP_REMOVE_COST) {
-            runState.playerGold -= SHOP_REMOVE_COST;
+          if (runState.playerGold >= removeCost) {
+            runState.playerGold -= removeCost;
             runState.removeCardFromDeck(card.instanceId);
             this.goldText.setText(`Gold: ${runState.playerGold}`);
-            logger.info('ShopScene', `Removed ${card.name} for ${SHOP_REMOVE_COST}g`);
+            logger.info('ShopScene', `Removed ${card.name} for ${removeCost}g`);
             /* Refresh the scene to update the display */
             this.scene.restart();
           }

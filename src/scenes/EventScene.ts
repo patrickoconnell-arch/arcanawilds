@@ -27,6 +27,8 @@ import { getRandomAct2Event } from '../data/events/act2Events';
 import { getRandomAct3Event } from '../data/events/act3Events';
 import { FLUX_PER_EVENT } from '../config/balanceConfig';
 import { runState } from '../systems/RunState';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 export class EventScene extends Phaser.Scene {
@@ -42,6 +44,7 @@ export class EventScene extends Phaser.Scene {
 
   create(): void {
     logger.info('EventScene', 'Event scene created');
+    audioManager.playMusic('music_event');
     this.cameras.main.setBackgroundColor(COLOR_BG_DARK);
     this.choiceMade = false;
 
@@ -205,14 +208,18 @@ export class EventScene extends Phaser.Scene {
   private applyEffect(effect: IEventEffect): string | null {
     switch (effect.type) {
       case 'heal': {
-        const actualHeal = Math.min(effect.value, runState.playerMaxHp - runState.playerHp);
+        /* Apply ascension healing multiplier */
+        const adjustedHeal = ascensionManager.applyHealingMultiplier(effect.value);
+        const actualHeal = Math.min(adjustedHeal, runState.playerMaxHp - runState.playerHp);
         runState.playerHp += actualHeal;
+        runState.totalHealingDone += actualHeal;
         logger.info('EventScene', `Healed ${actualHeal} HP`);
         return `Healed ${actualHeal} HP`;
       }
 
       case 'damage': {
         runState.playerHp = Math.max(0, runState.playerHp - effect.value);
+        runState.totalDamageTaken += effect.value;
         logger.info('EventScene', `Took ${effect.value} damage`);
         return `Took ${effect.value} damage`;
       }

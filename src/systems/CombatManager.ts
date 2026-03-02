@@ -27,6 +27,8 @@ import { Companion } from '../entities/Companion';
 import { DeckManager } from './DeckManager';
 import { EnemyAI } from './EnemyAI';
 import { eventBus } from './EventBus';
+import { runState } from './RunState';
+import { ascensionManager } from './AscensionManager';
 import { CardType, EnemyIntentType, StatusEffect, TurnPhase } from '../types';
 import { logger } from '../utils/logger';
 
@@ -314,6 +316,10 @@ export class CombatManager {
             if (target && !target.isDead()) {
               const actualDmg = target.takeDamage(damage);
               totalDamage += actualDmg;
+              /* Track highest single hit for analytics */
+              if (damage > runState.highestSingleHit) {
+                runState.highestSingleHit = damage;
+              }
               if (target.isDead()) {
                 eventBus.emit(COMBAT_EVENTS.ENEMY_DIED, { enemy: target });
               }
@@ -322,6 +328,9 @@ export class CombatManager {
             for (const enemy of this.getAliveEnemies()) {
               const actualDmg = enemy.takeDamage(damage);
               totalDamage += actualDmg;
+              if (damage > runState.highestSingleHit) {
+                runState.highestSingleHit = damage;
+              }
               if (enemy.isDead()) {
                 eventBus.emit(COMBAT_EVENTS.ENEMY_DIED, { enemy });
               }
@@ -368,7 +377,10 @@ export class CombatManager {
         }
 
         case 'heal': {
-          this.player.heal(effect.value);
+          /* Apply ascension healing multiplier (reduces healing at higher levels) */
+          const adjustedHeal = ascensionManager.applyHealingMultiplier(effect.value);
+          const healed = this.player.heal(adjustedHeal);
+          runState.totalHealingDone += healed;
           break;
         }
 
@@ -422,6 +434,7 @@ export class CombatManager {
     if (burnStacks > 0) {
       const burnDamage = burnStacks * BURN_DAMAGE_PER_STACK;
       this.player.takeDamage(burnDamage);
+      runState.totalDamageTaken += burnDamage;
       logger.info('CombatManager', `Player Burn: ${burnStacks} stacks = ${burnDamage} damage`);
       eventBus.emit(COMBAT_EVENTS.STATUS_TICK, {
         target: 'player',
@@ -435,6 +448,7 @@ export class CombatManager {
     const poisonStacks = this.player.getStatusStacks(StatusEffect.Poison);
     if (poisonStacks > 0) {
       this.player.takeDamage(poisonStacks);
+      runState.totalDamageTaken += poisonStacks;
       this.player.removeStatus(StatusEffect.Poison, 1);
       logger.info('CombatManager', `Player Poison: ${poisonStacks} damage, reduced to ${poisonStacks - 1}`);
       eventBus.emit(COMBAT_EVENTS.STATUS_TICK, {
@@ -447,6 +461,10 @@ export class CombatManager {
 
     /* Check if player died from status ticks */
     if (this.player.isDead()) {
+      if (!runState.killerEnemyName) {
+        runState.killerEnemyName = burnStacks > 0 ? 'Burn damage' : 'Poison damage';
+        runState.deathTurn = this.turnNumber;
+      }
       this.handleDefeat();
     }
 
@@ -562,10 +580,25 @@ export class CombatManager {
       case EnemyIntentType.Attack: {
         let damage = intent.value ?? 5;
 
+        /* Apply ascension damage multiplier (composes act + ascension) */
+        const dmgMult = ascensionManager.getEnemyDamageMultiplier(
+          runState.currentCombatType, runState.currentAct,
+        );
+        if (dmgMult !== 1.0) {
+          damage = Math.round(damage * dmgMult);
+        }
+
         /* Thorn: enemy takes damage when it attacks the player */
         const thornStacks = this.player.getStatusStacks(StatusEffect.Thorn);
 
         const actualDamage = this.player.takeDamage(damage);
+
+        /* Track damage taken and potential killer for analytics */
+        runState.totalDamageTaken += actualDamage;
+        if (this.player.isDead()) {
+          runState.killerEnemyName = enemy.getName();
+          runState.deathTurn = this.turnNumber;
+        }
 
         logger.info('CombatManager', `${enemy.getName()} attacks for ${damage} (${actualDamage} to HP)`);
         eventBus.emit(COMBAT_EVENTS.ENEMY_ATTACKED, {

@@ -40,6 +40,9 @@ export interface IMetaSave {
 
   /** Best run time in milliseconds (Infinity if never won) */
   bestTime: number;
+
+  /** Highest ascension level the player has beaten */
+  highestAscensionBeaten: number;
 }
 
 /** Default meta state for a fresh install */
@@ -50,6 +53,7 @@ const DEFAULT_META: IMetaSave = {
   totalRuns: 0,
   totalWins: 0,
   bestTime: Infinity,
+  highestAscensionBeaten: 0,
 };
 
 // ═══════════════════════════════════════════════════════════════

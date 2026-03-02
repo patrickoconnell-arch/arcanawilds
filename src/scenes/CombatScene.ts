@@ -58,6 +58,8 @@ import { runState } from '../systems/RunState';
 import { EnemyIntentType, StatusEffect } from '../types';
 import { eventBus } from '../systems/EventBus';
 import { getEnemyTextureKey, getCompanionTextureKey } from '../utils/spriteGenerator';
+import { audioManager } from '../systems/AudioManager';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 /** Position constants for sprites */
@@ -114,6 +116,14 @@ export class CombatScene extends Phaser.Scene {
 
     /* Clear stale event listeners from previous combats */
     eventBus.removeAll();
+
+    /* Re-subscribe audio system to combat events (removeAll cleared them) */
+    audioManager.unsubscribeFromCombatEvents();
+    audioManager.subscribeToCombatEvents();
+
+    /* Start combat music (boss gets a different track) */
+    const musicKey = runState.currentCombatType === 'boss' ? 'music_boss' : 'music_combat';
+    audioManager.playMusic(musicKey);
 
     /* ── Reset arrays from previous combat (Phaser reuses scene instances) ── */
     this.enemyHpBars = [];
@@ -188,7 +198,19 @@ export class CombatScene extends Phaser.Scene {
         const variance = def.hpVariance > 0
           ? runState.rng.nextInt(-def.hpVariance, def.hpVariance)
           : 0;
-        this.enemies.push(new Enemy(def, variance));
+        const enemy = new Enemy(def, variance);
+
+        /* Apply ascension HP multiplier (composes act + ascension scaling) */
+        const hpMult = ascensionManager.getEnemyHpMultiplier(
+          runState.currentCombatType, runState.currentAct,
+        );
+        if (hpMult !== 1.0) {
+          const scaledMaxHp = Math.max(1, Math.round(enemy.maxHp * hpMult));
+          (enemy as { maxHp: number }).maxHp = scaledMaxHp;
+          enemy.currentHp = scaledMaxHp;
+        }
+
+        this.enemies.push(enemy);
       } else {
         logger.warn('CombatScene', `Enemy ID not found: ${enemyId}`);
       }
@@ -267,6 +289,16 @@ export class CombatScene extends Phaser.Scene {
     if (success) {
       /* Track stats in RunState */
       runState.totalCardsPlayed++;
+
+      /* Track element and per-card play counts for analytics */
+      const elem = card.element;
+      runState.elementCardsPlayed[elem] = (runState.elementCardsPlayed[elem] ?? 0) + 1;
+      const existing = runState.cardPlayCounts.get(card.id);
+      if (existing) {
+        existing.count++;
+      } else {
+        runState.cardPlayCounts.set(card.id, { name: card.name, count: 1 });
+      }
 
       /* Update all UI */
       this.updateAllEnemyHpBars();

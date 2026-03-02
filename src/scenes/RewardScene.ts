@@ -22,7 +22,6 @@ import {
   GAME_WIDTH,
   GAME_HEIGHT,
   COLOR_BG_DARK,
-  REWARD_CARD_CHOICES,
   GOLD_REWARD_STANDARD_MIN,
   GOLD_REWARD_STANDARD_MAX,
   GOLD_REWARD_ELITE_MIN,
@@ -40,6 +39,7 @@ import {
 } from '../config/constants';
 import { ICardDefinition, CardType, CardRarity } from '../types';
 import { runState, CombatType } from '../systems/RunState';
+import { ascensionManager } from '../systems/AscensionManager';
 import { logger } from '../utils/logger';
 
 /** Card width for reward display */
@@ -139,7 +139,10 @@ export class RewardScene extends Phaser.Scene {
     const choices: ICardDefinition[] = [];
     const usedIds = new Set<string>();
 
-    for (let i = 0; i < REWARD_CARD_CHOICES; i++) {
+    /* Ascension may reduce the number of card choices offered */
+    const cardChoiceCount = ascensionManager.getRewardCardChoices();
+
+    for (let i = 0; i < cardChoiceCount; i++) {
       const rarity = this.rollRarity(combatType);
       /* Find cards of the rolled rarity */
       let candidates = pool.filter(

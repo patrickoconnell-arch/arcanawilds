@@ -54,6 +54,7 @@ import {
   ACT3_ELITE_ENCOUNTERS,
   ACT3_BOSS_ENCOUNTERS,
 } from '../data/enemies/act3Enemies';
+import { audioManager } from '../systems/AudioManager';
 import { logger } from '../utils/logger';
 
 /** Colors for each node type */
@@ -111,6 +112,9 @@ export class MapScene extends Phaser.Scene {
       runState.map = generator.generateActMap(runState.currentAct);
       logger.info('MapScene', `Generated Act ${runState.currentAct} map with ${runState.map.length} rows`);
     }
+
+    /* Start map exploration music */
+    audioManager.playMusic('music_map');
 
     /* Background */
     this.cameras.main.setBackgroundColor(COLOR_BG_DARK);

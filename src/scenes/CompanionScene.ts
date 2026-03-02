@@ -33,6 +33,7 @@ import { Element } from '../types';
 import { COMPANIONS } from '../data/companions/companions';
 import { runState } from '../systems/RunState';
 import { bondSystem } from '../systems/CompanionBondSystem';
+import { audioManager } from '../systems/AudioManager';
 import { logger } from '../utils/logger';
 
 /** Map element to color */
@@ -188,6 +189,7 @@ export class CompanionScene extends Phaser.Scene {
    */
   private selectCompanion(comp: typeof COMPANIONS[number]): void {
     logger.info('CompanionScene', `Selected companion: ${comp.name}`);
+    audioManager.playSfx('sfx_button_click');
 
     /* Update RunState with the chosen companion */
     runState.setCompanion(comp);
