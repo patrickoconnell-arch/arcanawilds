@@ -24,6 +24,7 @@ const COLORS = {
   BLOCK: '#4fc3f7',
   BURN: '#ff6b35',
   MANA: '#ffd54f',
+  COMPANION: '#b388ff',
 } as const;
 
 /** How long the floating animation lasts (ms) */
@@ -101,6 +102,17 @@ export class DamageNumbers {
    */
   showBurn(x: number, y: number, amount: number): void {
     this.createFloatingText(x, y, `${amount}`, COLORS.BURN, '12px');
+  }
+
+  /**
+   * Show companion instinct action label (gold text, slightly larger).
+   *
+   * @param x - X position (companion center)
+   * @param y - Y position (above companion)
+   * @param label - The action label (e.g., "Emberfox: 3 Fire!")
+   */
+  showCompanionAction(x: number, y: number, label: string): void {
+    this.createFloatingText(x, y, label, COLORS.COMPANION, '10px');
   }
 
   /**

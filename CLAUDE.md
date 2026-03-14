@@ -226,7 +226,7 @@ arcana-wilds/
 
 ## Current Status (as of March 2026)
 
-**All 8 development phases are COMPLETE.** The game is fully playable from title screen through all 3 acts to the final boss. **Post-roadmap improvement phases 1-3 are also complete** (Audio, Game Over analytics, Ascension system).
+**All 8 development phases are COMPLETE.** The game is fully playable from title screen through all 3 acts to the final boss. **Post-roadmap improvement phases 1-3 are also complete** (Audio, Game Over analytics, Ascension system). **Companion active combat system is also complete** (Instinct actions + Reaction triggers).
 
 ### What's Built
 
@@ -251,6 +251,7 @@ arcana-wilds/
 | Audio system (Phase 1) | Done | `AudioManager.ts`, `sfxData.ts`, `musicData.ts` — Procedural SFX via jsfxr, per-act music loops |
 | Enriched Game Over (Phase 2) | Done | `RunSummaryPanel.ts`, `DeckAnalytics.ts` — Cause-of-death, deck composition bar, tips |
 | Ascension system (Phase 3) | Done | `AscensionManager.ts`, `ascensionConfig.ts` — 10 difficulty levels, persisted progression |
+| Companion active combat | Done | `CombatManager.ts` — Instinct auto-actions (damage/frost/poison/draw) + Reaction triggers (burn follow-up, block-broken frost, heal thorn, exhaust mana). New `companion_action` turn phase with visual feedback in `CombatScene.ts` and `DamageNumbers.ts`. |
 | Tests | Done | 28 tests (DeckManager, CombatManager, MapGenerator) |
 
 ### Sprite System
@@ -288,13 +289,14 @@ These are potential next steps:
 - **EventBus** (`src/systems/EventBus.ts`) — Typed pub/sub for cross-system communication. CombatScene subscribes to events like `COMBAT_EVENTS.VICTORY`.
 - **AudioManager singleton** (`src/systems/AudioManager.ts`) — Subscribes to EventBus combat events, plays procedural SFX. Music loops per scene. Mute state persisted in localStorage.
 - **AscensionManager singleton** (`src/systems/AscensionManager.ts`) — Queries difficulty modifiers per ascension level. Composes with act multipliers from `balanceConfig.ts`. Initialized in BootScene, selected in TitleScene, applied across CombatScene, CombatManager, RewardScene, ShopScene, RestScene, EventScene. Victory records unlock next level via meta-progression.
+- **Companion active combat** — Turn flow: `player_turn_end → companion_action → enemy_turn_start`. Each companion auto-attacks via `executeCompanionAction()` (Emberfox: fire damage, Frostling: Frost to most dangerous enemy, Thornsprout: Poison, Glimmer: bonus draws next turn). Reaction triggers fire on specific events (burn_tick, block_broken, heal, exhaust) via `triggerCompanionReaction()`. Both emit `COMPANION_ACTION` / `COMPANION_REACTION` events for CombatScene visual feedback. All gated by `isBondActive()` (companion HP > 50%).
 - **Phaser reuses scene instances** — `create()` re-runs but class field initializers do NOT. Always reset arrays/state at the top of `create()`.
 - **Enemy lookup across acts** — `getEnemyById()` || `getAct2EnemyById()` || `getAct3EnemyById()` chains to find enemies from any act.
 - **Balance tuning** — All game balance values are in `src/config/balanceConfig.ts`. Ascension-specific modifiers are in `src/config/ascensionConfig.ts`. Reward amounts, HP multipliers, Flux Crystal rates, etc.
 
 ### Known Issues / Bugs
 
-- The `CombatScene.ts` and `CombatManager.ts` files exceed the 300-line convention (~940 and ~850 lines respectively). They should be refactored into smaller modules.
+- The `CombatScene.ts` and `CombatManager.ts` files exceed the 300-line convention (~1050 and ~1020 lines respectively). They should be refactored into smaller modules (e.g., `CompanionCombat.ts`, `CardResolver.ts`, `StatusTickManager.ts`).
 - Vite warns about chunk size (~1,365 KB). Consider code-splitting with `manualChunks` if bundle size matters.
 
 ---

@@ -13,6 +13,7 @@ import Phaser from 'phaser';
 import {
   SCENE_TITLE,
   SCENE_COMPANION,
+  SCENE_MAP,
   GAME_WIDTH,
   GAME_HEIGHT,
   CSS_WHITE,
@@ -22,11 +23,18 @@ import {
 import { runState } from '../systems/RunState';
 import { audioManager } from '../systems/AudioManager';
 import { ascensionManager } from '../systems/AscensionManager';
+import { hasRunSave, loadRunState } from '../utils/saveLoad';
 import { logger } from '../utils/logger';
 
 export class TitleScene extends Phaser.Scene {
   /** Reference to the "press any key" text so we can animate it */
   private promptText!: Phaser.GameObjects.Text;
+
+  /**
+   * Whether a mid-run save exists that the player can continue.
+   * Checked once in create() so the "Continue Run" button shows/hides.
+   */
+  private hasSave: boolean = false;
 
   constructor() {
     super({ key: SCENE_TITLE });
@@ -37,9 +45,15 @@ export class TitleScene extends Phaser.Scene {
    *
    * All positioning uses GAME_WIDTH/GAME_HEIGHT constants
    * so nothing breaks if we change resolution later.
+   *
+   * Phase 5 addition: checks localStorage for a mid-run save and
+   * shows a "CONTINUE RUN" button if one is found.
    */
   create(): void {
     logger.info('TitleScene', 'Title screen created');
+
+    // Check once whether a mid-run save exists
+    this.hasSave = hasRunSave();
 
     /* ── Game Title ──────────────────────────────────── */
     this.add
@@ -77,9 +91,75 @@ export class TitleScene extends Phaser.Scene {
       lineY,
     );
 
+    /* ── "Continue Run" button (only shown if a save exists) ──── */
+    if (this.hasSave) {
+      const continueBtn = this.add
+        .text(GAME_WIDTH / 2, GAME_HEIGHT * 0.55, '[ CONTINUE RUN ]', {
+          fontSize: '16px',
+          color: CSS_GOLD,
+          fontFamily: 'monospace',
+          fontStyle: 'bold',
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+
+      // Hover highlight
+      continueBtn.on('pointerover', () => {
+        continueBtn.setColor('#ffffff');
+      });
+      continueBtn.on('pointerout', () => {
+        continueBtn.setColor(CSS_GOLD);
+      });
+
+      // Click — restore save and jump straight to MapScene
+      continueBtn.on('pointerdown', () => {
+        const saveData = loadRunState();
+        if (!saveData) {
+          // Save was deleted between create() and the click — fallback to new run
+          logger.warn('TitleScene', 'Continue clicked but save is gone; starting new run');
+          runState.startNewRun();
+          this.cameras.main.flash(200, 255, 255, 255);
+          this.time.delayedCall(200, () => {
+            this.scene.start(SCENE_COMPANION);
+          });
+          return;
+        }
+
+        logger.info('TitleScene', `Continuing run: ${saveData.companionId} Act ${saveData.currentAct}`);
+        runState.loadFromSave(saveData);
+        audioManager.playSfx('sfx_button_click');
+        this.cameras.main.flash(200, 255, 255, 255);
+        this.time.delayedCall(200, () => {
+          // Go directly to MapScene — the map will be regenerated from the
+          // restored seed and act, and the player can pick their next node.
+          this.scene.start(SCENE_MAP);
+        });
+      });
+
+      // Label showing where in the run the save is from
+      const saveInfo = loadRunState();
+      if (saveInfo) {
+        this.add
+          .text(
+            GAME_WIDTH / 2,
+            GAME_HEIGHT * 0.55 + 22,
+            `Act ${saveInfo.currentAct} · ${saveInfo.companionId} · Floor ${saveInfo.floor}`,
+            {
+              fontSize: '9px',
+              color: CSS_LIGHT_GRAY,
+              fontFamily: 'monospace',
+              fontStyle: 'italic',
+            },
+          )
+          .setOrigin(0.5);
+      }
+    }
+
     /* ── "Press any key" prompt ──────────────────────── */
+    // Move the prompt a bit lower if a "Continue" button is shown
+    const promptY = this.hasSave ? GAME_HEIGHT * 0.72 : GAME_HEIGHT * 0.65;
     this.promptText = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT * 0.65, 'Press any key to start', {
+      .text(GAME_WIDTH / 2, promptY, 'Press any key for a NEW run', {
         fontSize: '14px',
         color: CSS_WHITE,
         fontFamily: 'monospace',

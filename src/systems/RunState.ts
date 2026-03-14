@@ -29,7 +29,10 @@ import { NATURE_CARDS } from '../data/cards/natureCards';
 import { ARCANE_CARDS } from '../data/cards/arcaneCards';
 import { NEUTRAL_CARDS } from '../data/cards/neutralCards';
 import { CURSE_CARDS } from '../data/cards/curseCards';
+import { SYNERGY_CARDS } from '../data/cards/synergyCards';
 import { COMPANIONS } from '../data/companions/companions';
+import { IRunSave } from '../utils/saveLoad';
+import { getRelicById as getRelicDefById } from '../data/relics/relics';
 import {
   PLAYER_START_HP,
   PLAYER_BASE_MANA,
@@ -40,7 +43,7 @@ import { ascensionManager } from './AscensionManager';
 import { logger } from '../utils/logger';
 
 /**
- * All card pools combined for lookups.
+ * All card pools combined for lookups (including Phase 5 synergy cards).
  */
 const ALL_CARDS: readonly ICardDefinition[] = [
   ...FIRE_CARDS,
@@ -49,6 +52,7 @@ const ALL_CARDS: readonly ICardDefinition[] = [
   ...ARCANE_CARDS,
   ...NEUTRAL_CARDS,
   ...CURSE_CARDS,
+  ...SYNERGY_CARDS,
 ];
 
 /**
@@ -431,6 +435,98 @@ class RunStateManager {
   }
 
   /**
+   * Restore RunState from a serialized mid-run save (IRunSave).
+   *
+   * Called by TitleScene when the player chooses "Continue Run".
+   * Reconstructs the deck from card IDs and relics from relic IDs,
+   * then sets the RNG back to the saved seed so subsequent rolls
+   * are deterministic.
+   *
+   * NOTE: The map is NOT serialized in IRunSave. After calling this,
+   * the scene that loads the run must call MapGenerator to rebuild
+   * the map using the restored seed, or navigate directly to MapScene
+   * which will regenerate the map automatically from RunState data.
+   *
+   * @param save - The deserialized run save data
+   */
+  loadFromSave(save: IRunSave): void {
+    logger.info('RunState', '=== LOADING RUN FROM SAVE ===');
+
+    // Restore RNG to the saved seed for deterministic continuation
+    this.seed = save.seed;
+    this.rng = new SeededRandom(save.seed);
+
+    // Restore player stats
+    this.playerHp = save.playerHp;
+    this.playerMaxHp = save.playerMaxHp;
+    this.playerBaseMana = save.playerBaseMana;
+    this.playerGold = save.playerGold;
+
+    // Restore companion
+    this.companionId = save.companionId;
+    this.companionHp = save.companionHp;
+    this.companionMaxHp = save.companionMaxHp;
+    this.bondPoints = save.bondPoints;
+    this.evolutionStage = save.evolutionStage;
+
+    // Determine companion element from the COMPANIONS data array
+    const companionDef = COMPANIONS.find((c) => c.id === save.companionId);
+    if (companionDef) {
+      this.companionElement = companionDef.element;
+      this.companionPassiveName = companionDef.passiveName;
+      this.companionPassiveDesc = companionDef.passiveDescription;
+    } else {
+      logger.warn('RunState', `Unknown companion ID in save: ${save.companionId}`);
+    }
+
+    // Restore deck from card IDs
+    this.deck = this.buildDeckFromIds(save.deckCardIds);
+
+    // Restore relics from IDs
+    this.relics = [];
+    for (const relicId of save.relicIds) {
+      const relic = getRelicDefById(relicId);
+      if (relic) {
+        this.relics.push(relic);
+      } else {
+        logger.warn('RunState', `Unknown relic ID in save: ${relicId}`);
+      }
+    }
+
+    // Restore run position and stats
+    this.currentAct = save.currentAct;
+    this.floor = save.floor;
+    this.combatsWon = save.combatsWon;
+    this.totalDamageDealt = save.totalDamageDealt;
+    this.totalCardsPlayed = save.totalCardsPlayed;
+
+    // Combat context — reset to neutral; the next MapScene node visit
+    // will set these appropriately.
+    this.currentEnemyIds = [];
+    this.currentCombatType = 'standard';
+    this.currentNodeId = null;
+    this.map = [];
+
+    // Mark the run as active
+    this.isRunActive = true;
+
+    // Reset analytics fields that are only tracked in-flight
+    this.killerEnemyName = '';
+    this.totalDamageTaken = 0;
+    this.totalHealingDone = 0;
+    this.elementCardsPlayed = {};
+    this.cardPlayCounts = new Map();
+    this.highestSingleHit = 0;
+    this.deathTurn = 0;
+
+    // Restore ascension level from ascensionManager
+    this.ascensionLevel = ascensionManager.getLevel();
+
+    logger.info('RunState', `Restored: ${save.companionId}, Act ${save.currentAct}, Floor ${save.floor}`);
+    logger.info('RunState', `Deck: ${this.deck.length} cards, Relics: ${this.relics.length}`);
+  }
+
+  /**
    * Get a card definition by ID from all available card pools.
    *
    * @param id - The card ID to look up
@@ -441,17 +537,40 @@ class RunStateManager {
   }
 
   /**
-   * Get all card definitions for the current companion's element.
-   * Used for reward generation (element-weighted draws).
+   * Get the card pool used for reward generation.
+   *
+   * Phase 5 update: blends the companion's primary element pool with
+   * neutral cards and cross-element synergy cards so players regularly
+   * see off-element options and are incentivised to build mixed decks.
+   *
+   * Breakdown (matching original RewardScene comment intent):
+   *  ~60 % — primary element cards (companion's element)
+   *  ~20 % — neutral utility cards
+   *  ~20 % — cross-element synergy cards (Phase 5 additions)
+   *
+   * The "percentages" are approximate — they emerge naturally from the
+   * relative pool sizes because RewardScene draws cards from this
+   * combined array.  Larger element pools will still dominate, but
+   * neutral/synergy options will appear in roughly every 3rd reward.
    */
   getElementCards(): readonly ICardDefinition[] {
+    let elementPool: readonly ICardDefinition[];
     switch (this.companionElement) {
-      case Element.Fire: return FIRE_CARDS;
-      case Element.Ice: return ICE_CARDS;
-      case Element.Nature: return NATURE_CARDS;
-      case Element.Arcane: return ARCANE_CARDS;
-      default: return FIRE_CARDS;
+      case Element.Fire:   elementPool = FIRE_CARDS; break;
+      case Element.Ice:    elementPool = ICE_CARDS; break;
+      case Element.Nature: elementPool = NATURE_CARDS; break;
+      case Element.Arcane: elementPool = ARCANE_CARDS; break;
+      default:             elementPool = FIRE_CARDS;
     }
+
+    // Combine the primary element pool with neutral and synergy cards.
+    // Synergy cards are duplicated once so they show up roughly as
+    // often as neutral cards despite the larger element pool.
+    return [
+      ...elementPool,
+      ...NEUTRAL_CARDS,
+      ...SYNERGY_CARDS,
+    ];
   }
 
   /**

@@ -103,6 +103,11 @@ export class CombatScene extends Phaser.Scene {
   private playerStatusDisplay!: StatusDisplay;
   private powerZoneText!: Phaser.GameObjects.Text;
 
+  /* ── Companion ────────────────────────────────────── */
+  private companionSprite!: Phaser.GameObjects.Sprite;
+  private companionX: number = 0;
+  private companionY: number = 0;
+
   /* ── FX ────────────────────────────────────────────── */
   private damageNumbers!: DamageNumbers;
   private screenShake!: ScreenShake;
@@ -408,6 +413,44 @@ export class CombatScene extends Phaser.Scene {
       }
     });
 
+    /* Companion performed instinct action — animate and show floating text */
+    eventBus.on(COMBAT_EVENTS.COMPANION_ACTION, (...args: unknown[]) => {
+      const data = args[0] as {
+        companionId: string;
+        actionType: string;
+        target?: Enemy;
+        value: number;
+        label: string;
+      };
+      this.showCompanionAction(data);
+    });
+
+    /* Companion reacted to a combat event — show floating text */
+    eventBus.on(COMBAT_EVENTS.COMPANION_REACTION, (...args: unknown[]) => {
+      const data = args[0] as {
+        companionId: string;
+        trigger: string;
+        label: string;
+        enemy?: Enemy;
+        value: number;
+      };
+      /* Show reaction label above companion */
+      this.damageNumbers.showCompanionAction(
+        this.companionX,
+        this.companionY - 10,
+        data.label,
+      );
+      /* If the reaction targeted an enemy, update their displays */
+      if (data.enemy) {
+        this.updateAllEnemyHpBars();
+        this.updateAllStatusDisplays();
+      }
+      /* Sync hand for any draw effects (Glimmer exhaust reaction) */
+      this.syncHandDisplay();
+      this.updateManaOrbs();
+      this.updateAllStatusDisplays();
+    });
+
     /* Turn started — refresh hand and UI */
     eventBus.on(COMBAT_EVENTS.TURN_STARTED, (...args: unknown[]) => {
       const data = args[0] as { turnNumber: number };
@@ -472,6 +515,62 @@ export class CombatScene extends Phaser.Scene {
     runState.playerGold = this.player.gold;
     runState.companionHp = this.companion.hp;
     logger.info('CombatScene', `Synced to RunState: HP=${runState.playerHp}, Gold=${runState.playerGold}`);
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // COMPANION ACTION VISUALS
+  // ═══════════════════════════════════════════════════════════
+
+  /**
+   * Show the companion performing its instinct action with animation
+   * and floating text. The companion sprite lunges toward the target
+   * (or pulses in place for self-targeted effects).
+   */
+  private showCompanionAction(data: {
+    companionId: string;
+    actionType: string;
+    target?: Enemy;
+    value: number;
+    label: string;
+  }): void {
+    /* Flash the companion sprite to show it's acting */
+    this.tweens.add({
+      targets: this.companionSprite,
+      scaleX: 1.3,
+      scaleY: 1.3,
+      duration: 150,
+      yoyo: true,
+      ease: 'Power2',
+    });
+
+    /* Show floating label above companion */
+    this.damageNumbers.showCompanionAction(
+      this.companionX,
+      this.companionY - 20,
+      data.label,
+    );
+
+    /* If targeting an enemy, show effect at enemy position too */
+    if (data.target) {
+      const idx = this.enemies.indexOf(data.target);
+      if (idx !== -1) {
+        const enemyX = this.getEnemyX(idx);
+
+        switch (data.actionType) {
+          case 'damage':
+            this.damageNumbers.showEnemyDamage(enemyX, ENEMY_Y, data.value);
+            this.updateAllEnemyHpBars();
+            break;
+          case 'frost':
+          case 'poison':
+            this.updateAllStatusDisplays();
+            break;
+        }
+      }
+    }
+
+    /* Play a subtle SFX for the companion action */
+    audioManager.playSfx('sfx_card_play');
   }
 
   // ═══════════════════════════════════════════════════════════
@@ -855,14 +954,14 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private createCompanionArea(): void {
-    const compX = GAME_WIDTH * 0.18;
-    const compY = GAME_HEIGHT * 0.52;
+    this.companionX = GAME_WIDTH * 0.18;
+    this.companionY = GAME_HEIGHT * 0.52;
 
     /* Companion sprite — uses generated texture keyed by companion ID */
     const compTextureKey = getCompanionTextureKey(this, runState.companionId);
-    this.add.sprite(compX, compY, compTextureKey);
+    this.companionSprite = this.add.sprite(this.companionX, this.companionY, compTextureKey);
 
-    this.add.text(compX, compY + 20, this.companion.getName(), {
+    this.add.text(this.companionX, this.companionY + 20, this.companion.getName(), {
       fontSize: '8px', color: CSS_WHITE, fontFamily: 'monospace',
     }).setOrigin(0.5);
   }

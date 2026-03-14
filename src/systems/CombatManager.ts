@@ -24,7 +24,7 @@ import { Card } from '../entities/Card';
 import { Player } from '../entities/Player';
 import { Enemy } from '../entities/Enemy';
 import { Companion } from '../entities/Companion';
-import { DeckManager } from './DeckManager';
+import { DeckManager, DECK_EVENTS } from './DeckManager';
 import { EnemyAI } from './EnemyAI';
 import { eventBus } from './EventBus';
 import { runState } from './RunState';
@@ -63,6 +63,10 @@ export const COMBAT_EVENTS = {
   STATUS_CHANGED: 'combat:status_changed',
   /** An enemy died — payload: { enemy } */
   ENEMY_DIED: 'combat:enemy_died',
+  /** Companion performed its instinct action — payload: { companionId, actionType, target?, value } */
+  COMPANION_ACTION: 'combat:companion_action',
+  /** Companion reacted to a combat event — payload: { companionId, trigger, label } */
+  COMPANION_REACTION: 'combat:companion_reaction',
 } as const;
 
 export class CombatManager {
@@ -99,6 +103,9 @@ export class CombatManager {
   /** Active Power cards played during this combat */
   private activePowers: Card[] = [];
 
+  /** Bonus cards for Glimmer's instinct — consumed at next turn start */
+  private glimmerBonusDraws: number = 0;
+
   /** The currently targeted enemy index (for single-target attacks) */
   private targetEnemyIndex: number = 0;
 
@@ -126,6 +133,13 @@ export class CombatManager {
     this.deckManager = deckManager;
     this.companionId = companionId;
     this.companionEvolutionStage = companionEvolutionStage;
+
+    /* Subscribe to exhaust events for Glimmer's reaction trigger */
+    eventBus.on(DECK_EVENTS.CARD_EXHAUSTED, () => {
+      if (this.isActive) {
+        this.triggerCompanionReaction('exhaust');
+      }
+    });
   }
 
   /**
@@ -314,8 +328,13 @@ export class CombatManager {
           if (effect.target === 'single_enemy' || effect.target === 'random_enemy') {
             const target = this.getTargetEnemy(effect.target);
             if (target && !target.isDead()) {
+              const blockBefore = target.block;
               const actualDmg = target.takeDamage(damage);
               totalDamage += actualDmg;
+              /* Frostling reaction: block broken */
+              if (blockBefore > 0 && target.block === 0) {
+                this.triggerCompanionReaction('block_broken', { enemy: target });
+              }
               /* Track highest single hit for analytics */
               if (damage > runState.highestSingleHit) {
                 runState.highestSingleHit = damage;
@@ -326,8 +345,13 @@ export class CombatManager {
             }
           } else if (effect.target === 'all_enemies') {
             for (const enemy of this.getAliveEnemies()) {
+              const blockBefore = enemy.block;
               const actualDmg = enemy.takeDamage(damage);
               totalDamage += actualDmg;
+              /* Frostling reaction: block broken */
+              if (blockBefore > 0 && enemy.block === 0) {
+                this.triggerCompanionReaction('block_broken', { enemy });
+              }
               if (damage > runState.highestSingleHit) {
                 runState.highestSingleHit = damage;
               }
@@ -381,6 +405,10 @@ export class CombatManager {
           const adjustedHeal = ascensionManager.applyHealingMultiplier(effect.value);
           const healed = this.player.heal(adjustedHeal);
           runState.totalHealingDone += healed;
+          /* Thornsprout reaction: gain Thorn when healing */
+          if (healed > 0) {
+            this.triggerCompanionReaction('heal', { value: healed });
+          }
           break;
         }
 
@@ -418,6 +446,9 @@ export class CombatManager {
 
     /* Tick end-of-turn status effects on the player */
     this.tickPlayerEndOfTurn();
+
+    /* Companion action phase (before enemy turn) */
+    this.executeCompanionAction();
 
     /* Start enemy turn */
     this.startEnemyTurn();
@@ -496,6 +527,9 @@ export class CombatManager {
       if (enemy.isDead()) {
         eventBus.emit(COMBAT_EVENTS.ENEMY_DIED, { enemy });
       }
+
+      /* Emberfox reaction: bonus damage on Burn tick */
+      this.triggerCompanionReaction('burn_tick', { enemy });
     }
 
     /* Poison ticks: deal stacks as damage, reduce by 1 */
@@ -754,6 +788,214 @@ export class CombatManager {
   }
 
   /**
+   * Execute the companion's instinct action at the end of the player's turn.
+   * Each companion performs a visible, automatic action based on their element
+   * and evolution stage. This fires BEFORE the enemy turn.
+   *
+   * - Emberfox: Deals fire damage to a random enemy
+   * - Frostling: Applies Frost to the most dangerous enemy (highest intent damage)
+   * - Thornsprout: Applies Poison to a random enemy
+   * - Glimmer: Reduces a random card's cost by 1 next turn (emits event for UI)
+   */
+  private executeCompanionAction(): void {
+    if (!this.isActive) return;
+    if (!this.companion.isBondActive()) return;
+
+    this.setPhase('companion_action');
+
+    const aliveEnemies = this.getAliveEnemies();
+    if (aliveEnemies.length === 0) return;
+
+    switch (this.companionId) {
+      case 'emberfox': {
+        /* Emberfox Instinct: Deal fire damage to a random enemy */
+        const baseDmg = this.companionEvolutionStage >= 2 ? 5
+          : this.companionEvolutionStage >= 1 ? 3 : 2;
+        const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+        const actualDmg = target.takeDamage(baseDmg);
+        logger.info('CombatManager', `Emberfox Instinct: ${baseDmg} fire damage to ${target.getName()}`);
+        eventBus.emit(COMBAT_EVENTS.COMPANION_ACTION, {
+          companionId: this.companionId,
+          actionType: 'damage',
+          target,
+          value: baseDmg,
+          label: `${this.companion.getName()}: ${baseDmg} Fire!`,
+        });
+        if (baseDmg > runState.highestSingleHit) {
+          runState.highestSingleHit = baseDmg;
+        }
+        runState.totalDamageDealt += actualDmg;
+        if (target.isDead()) {
+          eventBus.emit(COMBAT_EVENTS.ENEMY_DIED, { enemy: target });
+        }
+        break;
+      }
+
+      case 'frostling': {
+        /* Frostling Instinct: Apply Frost to the most dangerous enemy */
+        const frostStacks = this.companionEvolutionStage >= 2 ? 2
+          : this.companionEvolutionStage >= 1 ? 2 : 1;
+        /* Target the enemy with the highest attack intent value */
+        let mostDangerous = aliveEnemies[0];
+        let highestDmg = 0;
+        for (const enemy of aliveEnemies) {
+          const intentDmg = enemy.currentIntent.type === EnemyIntentType.Attack
+            ? (enemy.currentIntent.value ?? 0) : 0;
+          if (intentDmg > highestDmg) {
+            highestDmg = intentDmg;
+            mostDangerous = enemy;
+          }
+        }
+        mostDangerous.applyStatus(StatusEffect.Frost, frostStacks);
+        logger.info('CombatManager', `Frostling Instinct: ${frostStacks} Frost to ${mostDangerous.getName()}`);
+        eventBus.emit(COMBAT_EVENTS.COMPANION_ACTION, {
+          companionId: this.companionId,
+          actionType: 'frost',
+          target: mostDangerous,
+          value: frostStacks,
+          label: `${this.companion.getName()}: ${frostStacks} Frost!`,
+        });
+        break;
+      }
+
+      case 'thornsprout': {
+        /* Thornsprout Instinct: Apply Poison to a random enemy */
+        const poisonStacks = this.companionEvolutionStage >= 2 ? 4
+          : this.companionEvolutionStage >= 1 ? 3 : 2;
+        const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+        target.applyStatus(StatusEffect.Poison, poisonStacks);
+        logger.info('CombatManager', `Thornsprout Instinct: ${poisonStacks} Poison to ${target.getName()}`);
+        eventBus.emit(COMBAT_EVENTS.COMPANION_ACTION, {
+          companionId: this.companionId,
+          actionType: 'poison',
+          target,
+          value: poisonStacks,
+          label: `${this.companion.getName()}: ${poisonStacks} Poison!`,
+        });
+        break;
+      }
+
+      case 'glimmer': {
+        /* Glimmer Instinct: Draw an extra card next turn (stacks via a flag) */
+        const drawCount = this.companionEvolutionStage >= 2 ? 2
+          : this.companionEvolutionStage >= 1 ? 1 : 1;
+        this.glimmerBonusDraws += drawCount;
+        logger.info('CombatManager', `Glimmer Instinct: +${drawCount} bonus draw(s) next turn`);
+        eventBus.emit(COMBAT_EVENTS.COMPANION_ACTION, {
+          companionId: this.companionId,
+          actionType: 'draw_bonus',
+          value: drawCount,
+          label: `${this.companion.getName()}: +${drawCount} Draw!`,
+        });
+        break;
+      }
+    }
+
+    /* Check for victory (companion action may have killed last enemy) */
+    if (this.areAllEnemiesDead()) {
+      this.handleVictory();
+    }
+
+    eventBus.emit(COMBAT_EVENTS.STATUS_CHANGED);
+  }
+
+  /**
+   * Handle companion reaction triggers — bonus effects that fire
+   * when specific combat events occur.
+   *
+   * @param trigger - The event that occurred ('burn_tick', 'block_broken', 'heal', 'exhaust')
+   * @param context - Optional context (enemy, value, etc.)
+   */
+  private triggerCompanionReaction(
+    trigger: 'burn_tick' | 'block_broken' | 'heal' | 'exhaust',
+    context?: { enemy?: Enemy; value?: number },
+  ): void {
+    if (!this.companion.isBondActive()) return;
+
+    switch (trigger) {
+      case 'burn_tick': {
+        /* Emberfox: When Burn ticks on an enemy, deal bonus fire damage */
+        if (this.companionId === 'emberfox' && context?.enemy && !context.enemy.isDead()) {
+          const bonusDmg = this.companionEvolutionStage >= 1 ? 2 : 1;
+          context.enemy.takeDamage(bonusDmg);
+          logger.debug('CombatManager', `Emberfox Reaction: +${bonusDmg} burn follow-up on ${context.enemy.getName()}`);
+          eventBus.emit(COMBAT_EVENTS.COMPANION_REACTION, {
+            companionId: this.companionId,
+            trigger: 'burn_tick',
+            label: `${this.companion.getName()}: +${bonusDmg}!`,
+            enemy: context.enemy,
+            value: bonusDmg,
+          });
+          if (context.enemy.isDead()) {
+            eventBus.emit(COMBAT_EVENTS.ENEMY_DIED, { enemy: context.enemy });
+          }
+        }
+        break;
+      }
+
+      case 'block_broken': {
+        /* Frostling: When you break an enemy's Block, apply Frost */
+        if (this.companionId === 'frostling' && context?.enemy && !context.enemy.isDead()) {
+          const frostAmt = this.companionEvolutionStage >= 1 ? 2 : 1;
+          context.enemy.applyStatus(StatusEffect.Frost, frostAmt);
+          logger.debug('CombatManager', `Frostling Reaction: +${frostAmt} Frost on ${context.enemy.getName()}`);
+          eventBus.emit(COMBAT_EVENTS.COMPANION_REACTION, {
+            companionId: this.companionId,
+            trigger: 'block_broken',
+            label: `${this.companion.getName()}: +${frostAmt} Frost!`,
+            enemy: context.enemy,
+            value: frostAmt,
+          });
+        }
+        break;
+      }
+
+      case 'heal': {
+        /* Thornsprout: When you heal, gain Thorn */
+        if (this.companionId === 'thornsprout') {
+          const thornAmt = this.companionEvolutionStage >= 1 ? 2 : 1;
+          this.player.applyStatus(StatusEffect.Thorn, thornAmt);
+          logger.debug('CombatManager', `Thornsprout Reaction: +${thornAmt} Thorn from healing`);
+          eventBus.emit(COMBAT_EVENTS.COMPANION_REACTION, {
+            companionId: this.companionId,
+            trigger: 'heal',
+            label: `${this.companion.getName()}: +${thornAmt} Thorn!`,
+            value: thornAmt,
+          });
+          /* Stage 3: also heal companion 1 HP */
+          if (this.companionEvolutionStage >= 2) {
+            this.companion.heal(1);
+          }
+        }
+        break;
+      }
+
+      case 'exhaust': {
+        /* Glimmer: When you Exhaust a card, gain 1 mana */
+        if (this.companionId === 'glimmer') {
+          this.player.mana += 1;
+          eventBus.emit(COMBAT_EVENTS.MANA_CHANGED, {
+            mana: this.player.mana,
+            maxMana: this.player.baseMana,
+          });
+          logger.debug('CombatManager', 'Glimmer Reaction: +1 mana from Exhaust');
+          eventBus.emit(COMBAT_EVENTS.COMPANION_REACTION, {
+            companionId: this.companionId,
+            trigger: 'exhaust',
+            label: `${this.companion.getName()}: +1 Mana!`,
+            value: 1,
+          });
+          /* Stage 2+: also draw 1 card */
+          if (this.companionEvolutionStage >= 1) {
+            this.deckManager.drawCards(1);
+          }
+        }
+        break;
+      }
+    }
+  }
+
+  /**
    * Trigger Power card effects at the specified timing.
    * Powers fire "start_of_turn", "end_of_turn", or "on_attack".
    *
@@ -785,6 +1027,13 @@ export class CombatManager {
     /* Draw cards for the new turn */
     const drawn = this.deckManager.drawCards();
     logger.debug('CombatManager', `Drew ${drawn.length} cards for new turn`);
+
+    /* Apply Glimmer's instinct bonus draws (from previous turn) */
+    if (this.glimmerBonusDraws > 0) {
+      this.deckManager.drawCards(this.glimmerBonusDraws);
+      logger.debug('CombatManager', `Glimmer bonus: drew ${this.glimmerBonusDraws} extra card(s)`);
+      this.glimmerBonusDraws = 0;
+    }
 
     /* Begin the player turn */
     this.startPlayerTurn();

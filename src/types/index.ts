@@ -427,6 +427,7 @@ export type TurnPhase =
   | 'player_turn_start'
   | 'player_play'
   | 'player_turn_end'
+  | 'companion_action'
   | 'enemy_turn_start'
   | 'enemy_execute'
   | 'enemy_turn_end'
